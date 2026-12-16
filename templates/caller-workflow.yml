@@ -1,0 +1,28 @@
+# Copy this file to <repo>/.github/workflows/quality.yml.
+# Never edit or overwrite an existing workflow file. Add this as a NEW file only.
+#
+# The two command inputs are trusted literals: they must be written here in the
+# workflow file, never built from PR titles, commit messages or issue text.
+
+name: Quality gate
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  quality:
+    uses: elyasyy23-lgtm/Quality-Core/.github/workflows/gitnexus-quality.yml@main
+    with:
+      node-version: '24'
+      content-retention: 'none'
+      setup-command: 'npm ci --legacy-peer-deps'
+      test-command: 'npm test --if-present'
+      # playwright: true   # enable only for web repos with a test:e2e script
+      # repomix: false     # enable only after .repomixignore exists in the caller repo

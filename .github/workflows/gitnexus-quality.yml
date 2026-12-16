@@ -1,0 +1,160 @@
+name: Quality Core - GitNexus reusable gate
+
+# Reusable by every repository in the elyasyy23-lgtm account.
+# This file contains ORCHESTRATION ONLY - no application source, no secrets,
+# no signing material, and no private project data.
+
+on:
+  workflow_call:
+    inputs:
+      test-command:
+        description: Trusted literal shell command that runs the caller's regression suite. Must be written in the caller workflow file, never derived from PR text.
+        required: false
+        type: string
+        default: ''
+      setup-command:
+        description: Trusted literal shell command that installs dependencies before tests.
+        required: false
+        type: string
+        default: ''
+      node-version:
+        description: Node.js version for the GitNexus job (>=22.18 on 22.x, or >=24.11)
+        required: false
+        type: string
+        default: '24'
+      content-retention:
+        description: GitNexus source-text retention profile - none | symbol | full
+        required: false
+        type: string
+        default: 'none'
+      playwright:
+        description: Run optional Playwright smoke when the repo defines a test:e2e script
+        required: false
+        type: boolean
+        default: false
+      repomix:
+        description: Generate a source-summary artifact using the repository .repomixignore
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: quality-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: GitNexus + regression gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js for GitNexus
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install pinned GitNexus
+        run: npm install --global gitnexus@1.6.12
+
+      - name: Configure local-only privacy-preserving index
+        env:
+          CONTENT_RETENTION: ${{ inputs.content-retention }}
+        run: |
+          set -eu
+          mkdir -p quality-report
+          case "$CONTENT_RETENTION" in
+            none|symbol|full) ;;
+            *) echo "::error::content-retention must be none, symbol or full"; exit 1 ;;
+          esac
+          echo "GITNEXUS_CONTENT_RETENTION=$CONTENT_RETENTION" >> "$GITHUB_ENV"
+          unset GITNEXUS_EMBEDDING_URL GITNEXUS_LLM_API_KEY GITNEXUS_AUTH_TOKEN || true
+          gitnexus --version
+
+      - name: Build graph index without writing repository files
+        run: gitnexus analyze --index-only --skip-agents-md --skip-skills
+
+      - name: Capture index status
+        run: |
+          if gitnexus status --json > quality-report/status.json 2>quality-report/status.err; then
+            echo "Index status captured"
+          else
+            echo "gitnexus status failed; see status.err" >&2
+            cat quality-report/status.err >&2
+            echo '{"error":"gitnexus status failed"}' > quality-report/status.json
+          fi
+
+      - name: Map changed symbols (best effort)
+        run: |
+          if gitnexus detect-changes > quality-report/detect-changes.txt 2>&1; then
+            echo "Change map captured"
+          else
+            echo "detect-changes unavailable for this checkout (non-blocking)" >> quality-report/detect-changes.txt
+          fi
+
+      - name: Prepare test environment
+        env:
+          SETUP_COMMAND: ${{ inputs.setup-command }}
+        run: |
+          set -eu
+          if [ -n "$SETUP_COMMAND" ]; then
+            echo "Running caller-provided setup command"
+            bash -c "$SETUP_COMMAND"
+          else
+            echo "No setup command supplied"
+          fi
+
+      - name: Run caller regression suite
+        env:
+          TEST_COMMAND: ${{ inputs.test-command }}
+        run: |
+          set -eu
+          if [ -n "$TEST_COMMAND" ]; then
+            echo "Running caller-provided regression command"
+            bash -c "$TEST_COMMAND"
+          else
+            echo "No test-command supplied; repository tests skipped"
+          fi
+
+      - name: Optional Playwright smoke
+        if: ${{ inputs.playwright }}
+        run: |
+          set -eu
+          mkdir -p quality-report/playwright
+          if [ -f package.json ] && node -e 'const p=require("./package.json"); process.exit(p.scripts && p.scripts["test:e2e"] ? 0 : 1)'; then
+            npx --yes playwright install chromium
+            npm run test:e2e 2>&1 | tee quality-report/playwright/output.txt
+          else
+            echo "No test:e2e script in package.json; Playwright skipped (not applicable)" | tee quality-report/playwright/output.txt
+          fi
+
+      - name: Optional Repomix source summary
+        if: ${{ inputs.repomix }}
+        run: |
+          set -eu
+          if [ ! -f .repomixignore ]; then
+            echo "::error::repomix requested but .repomixignore is missing in the caller repository"
+            exit 1
+          fi
+          npx --yes repomix@1.19.0 --output quality-report/source-summary.md
+
+      - name: Upload quality reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: quality-report
+          path: quality-report/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,4 @@
+.gitnexus/
+quality-report/
+node_modules/
+*.log

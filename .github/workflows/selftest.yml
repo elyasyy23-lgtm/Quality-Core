@@ -1,0 +1,19 @@
+name: Self-test reusable quality workflow
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    name: Call central workflow from a separate caller file
+    uses: elyasyy23-lgtm/Quality-Core/.github/workflows/gitnexus-quality.yml@main
+    with:
+      node-version: '24'
+      content-retention: 'none'
+      playwright: false
+      repomix: true
+      setup-command: ''
+      test-command: 'node -e "console.log(1+1)"'
