@@ -15,10 +15,12 @@ This repository contains **orchestration, configuration templates and documentat
 | `.repomixignore` | Applied when the self-test runs Repomix on this repo |
 | `docs/USAGE.md` | Integration guide for all 12 audited repositories |
 | `docs/SECURITY.md` | Security model, pinned dependencies and least-privilege settings |
+| `checks/persian-qa/` | Reusable Persian semantic, cultural and typography checker with tests and glossary |
+| `skills/persian-semantic-qa/SKILL.md` | Reusable reviewer skill for Persian UI copy and approval records |
 
 ## Security in one paragraph
 
-All external GitHub Actions are pinned to full commit SHAs. The job runs with `contents: read` and `pull-requests: read` only. GitNexus is installed as a pinned npm package and runs with `--index-only --skip-agents-md --skip-skills`, so it never edits `AGENTS.md`, `CLAUDE.md`, hooks or skill files in a caller repo. `GITNEXUS_CONTENT_RETENTION=none` keeps the structural graph without source body text, remote embedding URLs and LLM keys are unset, and no `gitnexus wiki` or `gitnexus publish` command is used.
+All external GitHub Actions are pinned to full commit SHAs. The job runs with `contents: read` only. GitNexus is installed as a pinned npm package and runs with `--index-only --skip-agents-md --skip-skills`, so it never edits `AGENTS.md`, `CLAUDE.md`, hooks or skill files in a caller repo. `GITNEXUS_CONTENT_RETENTION=none` keeps the structural graph without source body text, remote embedding URLs and LLM keys are unset, and no `gitnexus wiki` or `gitnexus publish` command is used.
 
 ## Call syntax
 

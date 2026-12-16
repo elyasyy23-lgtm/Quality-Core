@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "language": "fa-IR",
+  "terms": [
+    {
+      "id": "share",
+      "wrong": ["هر اشتراک", "اشتراک این برنامه"],
+      "preferred": "با هر بار به اشتراکگذاری این برنامه، به رایگان ماندن آن کمک میکنید.",
+      "note": "Never confuse اشتراک (subscription) with اشتراکگذاری / به اشتراک گذاشتن (sharing)."
+    },
+    {
+      "id": "keeps",
+      "wrong": ["نگاه میدارد"],
+      "preferred": "نگه میدارد یا به رایگان ماندن آن کمک میکند.",
+      "note": "Avoid literal calques from English 'keeps'."
+    },
+    {
+      "id": "guarantee",
+      "wrong": ["حتماً ثواب", "تضمین پاداش"],
+      "preferred": "از خداوند میخواهیم که این کار را مورد پذیرش قرار دهد.",
+      "note": "Do not invent religious evidence or promise guaranteed rewards."
+    },
+    {
+      "id": "religious",
+      "wrong": [],
+      "preferred": "Review with a qualified human reviewer and record approval with fingerprint.",
+      "note": "Context-dependent Islamic wording needs recorded approval."
+    },
+    {
+      "id": "typography",
+      "wrong": ["ي"],
+      "preferred": "ی",
+      "note": "Use Persian yeh, half-space rules, correct punctuation and RTL-safe digits."
+    }
+  ]
+}
