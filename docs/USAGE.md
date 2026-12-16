@@ -8,6 +8,8 @@
 4. Keep `content-retention: 'none'` for private repos.
 5. Only enable `repomix: true` after copying `templates/.repomixignore.example` to `<repo>/.repomixignore`.
 6. Only enable `playwright: true` for repos that have a `test:e2e` npm script.
+7. Persian semantic and cultural QA always runs; there is no disable input.
+8. For context-dependent Islamic/cultural wording, commit `persian-qa-approvals.json` in the caller repo (format in `skills/persian-semantic-qa/SKILL.md`) and set `persian-qa-strict-approvals: true` when unapproved wording must block the gate.
 
 ## Inputs
 
@@ -19,6 +21,8 @@
 | `content-retention` | `none` | `none` = graph only, `symbol` = snippets, `full` = source text. |
 | `playwright` | `false` | Runs `npm run test:e2e` only when that script exists. |
 | `repomix` | `false` | Requires `.repomixignore` in the caller repo. |
+| `persian-qa-strict-approvals` | `false` | Fails unapproved `needs_approval` findings; critical findings always fail. |
+| `persian-qa-module-ref` | pinned SHA | Quality-Core commit that supplies the checker; do not point to a moving branch. |
 
 ## Suggested per-repo values (from the PHASE 1 audit)
 

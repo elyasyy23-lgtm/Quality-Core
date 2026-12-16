@@ -37,6 +37,16 @@ on:
         required: false
         type: boolean
         default: false
+      persian-qa-strict-approvals:
+        description: Fail on context-dependent religious/cultural wording without a recorded approval
+        required: false
+        type: boolean
+        default: false
+      persian-qa-module-ref:
+        description: Pinned Quality-Core commit containing the Persian QA module
+        required: false
+        type: string
+        default: '220d858f82204e8044d2c9b80034712c4f915a5d'
 
 permissions:
   contents: read
@@ -94,6 +104,42 @@ jobs:
             exit 1
           fi
           echo "Repository tree unchanged by indexing"
+
+      - name: Checkout pinned Persian QA module
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: elyasyy23-lgtm/Quality-Core
+          ref: ${{ inputs.persian-qa-module-ref }}
+          path: .quality-core
+          persist-credentials: false
+
+      - name: Run Persian semantic and cultural QA
+        id: persian_qa
+        continue-on-error: true
+        env:
+          STRICT_APPROVALS: ${{ inputs.persian-qa-strict-approvals }}
+        run: |
+          set -eu
+          mkdir -p quality-report
+          args="--root . --report quality-report/persian-qa.json --format text"
+          if [ "$STRICT_APPROVALS" = "true" ]; then
+            args="$args --strict-approvals"
+          fi
+          node .quality-core/checks/persian-qa/index.mjs $args
+
+      - name: Enforce Persian semantic QA
+        if: always()
+        env:
+          PERSIAN_QA_OUTCOME: ${{ steps.persian_qa.outcome }}
+        run: |
+          set -eu
+          mkdir -p quality-report
+          printf 'persian_qa_outcome=%s\n' "$PERSIAN_QA_OUTCOME" > quality-report/persian-qa-result.txt
+          echo "### Persian semantic QA: $PERSIAN_QA_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PERSIAN_QA_OUTCOME" != "success" ]; then
+            echo "::error::Persian semantic QA failed; see quality-report/persian-qa.json"
+            exit 1
+          fi
 
       - name: Capture index status
         run: |
