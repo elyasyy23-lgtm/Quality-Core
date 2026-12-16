@@ -20,7 +20,7 @@ All three action SHAs were resolved from GitHub tag refs and verified as commit 
 
 ## Least privilege
 
-- Workflow-level and job-level permissions: `contents: read`, `pull-requests: read`.
+- Workflow-level and job-level permissions: `contents: read` only. `pull-requests` is intentionally not requested: this workflow does not comment on or update PRs, and requesting it caused a GitHub reusable-workflow startup failure when a caller granted only `contents: read`.
 - No workflow secrets are declared or required.
 - `persist-credentials: false` on checkout.
 - No `secrets: inherit` in caller templates.
