@@ -66,15 +66,18 @@ test('recorded approval marks a contextual finding as approved', () => {
   assert.equal(approved.some((f) => f.status === 'open' && f.severity === 'needs_approval'), false);
 });
 
-test('scanTree excludes its own fixtures, tests and vendored module checkout', () => {
+test('scanTree excludes module source, fixtures, tests and vendored checkout', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'persian-qa-'));
   try {
     fs.mkdirSync(path.join(root, 'checks/persian-qa/fixtures'), { recursive: true });
     fs.mkdirSync(path.join(root, 'checks/persian-qa/test'), { recursive: true });
     fs.mkdirSync(path.join(root, '.quality-core/checks/persian-qa/fixtures'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'skills/persian-semantic-qa'), { recursive: true });
     fs.writeFileSync(path.join(root, 'app.txt'), INCORRECT_SHARE);
     fs.writeFileSync(path.join(root, 'checks/persian-qa/fixtures/bad.txt'), INCORRECT_SHARE);
     fs.writeFileSync(path.join(root, 'checks/persian-qa/test/bad.mjs'), INCORRECT_SHARE);
+    fs.writeFileSync(path.join(root, 'checks/persian-qa/checker.mjs'), INCORRECT_SHARE);
+    fs.writeFileSync(path.join(root, 'skills/persian-semantic-qa/SKILL.md'), INCORRECT_SHARE);
     fs.writeFileSync(path.join(root, '.quality-core/checks/persian-qa/fixtures/bad.txt'), INCORRECT_SHARE);
 
     const result = scanTree(root);

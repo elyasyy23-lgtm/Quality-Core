@@ -25,3 +25,6 @@ jobs:
       test-command: 'npm test --if-present'
       # playwright: true   # enable only for web repos with a test:e2e script
       # repomix: false     # enable only after .repomixignore exists in the caller repo
+      # Persian QA is always on. Add an approval record only for reviewed wording:
+      # persian-qa-strict-approvals: true
+      # persian-qa-module-ref: '<pinned Quality-Core SHA supplied by the reusable workflow default>'

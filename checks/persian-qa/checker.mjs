@@ -12,8 +12,8 @@ export const DEFAULT_EXCLUDES = [
   'node_modules',
   'quality-report',
   '.quality-core',
-  'checks/persian-qa/fixtures',
-  'checks/persian-qa/test',
+  'checks/persian-qa',
+  'skills/persian-semantic-qa',
 ];
 
 const SCAN_EXTENSIONS = new Set([
