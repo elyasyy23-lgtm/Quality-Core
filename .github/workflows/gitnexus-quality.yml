@@ -126,6 +126,7 @@ jobs:
           fi
 
       - name: Run caller regression suite
+        id: regression
         env:
           TEST_COMMAND: ${{ inputs.test-command }}
         run: |
@@ -136,6 +137,16 @@ jobs:
           else
             echo "No test-command supplied; repository tests skipped"
           fi
+
+      - name: Preserve regression result
+        if: always()
+        env:
+          REGRESSION_OUTCOME: ${{ steps.regression.outcome }}
+        run: |
+          set -eu
+          mkdir -p quality-report
+          printf 'regression_outcome=%s\n' "$REGRESSION_OUTCOME" > quality-report/regression-result.txt
+          echo "### Quality regression result: $REGRESSION_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Optional Playwright smoke
         if: ${{ inputs.playwright }}
@@ -159,11 +170,67 @@ jobs:
           fi
           npx --yes repomix@1.19.0 --output quality-report/source-summary.md
 
-      - name: Upload quality reports
+      - name: Upload quality reports (attempt 1)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload1
         with:
           name: quality-report
           path: quality-report/
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Wait before upload retry 2
+        if: always() && steps.upload1.outcome == 'failure'
+        run: sleep 2
+
+      - name: Upload quality reports (attempt 2)
+        if: always() && steps.upload1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload2
+        with:
+          name: quality-report
+          path: quality-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Wait before upload retry 3
+        if: always() && steps.upload2.outcome == 'failure'
+        run: sleep 4
+
+      - name: Upload quality reports (attempt 3)
+        if: always() && steps.upload2.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload3
+        with:
+          name: quality-report
+          path: quality-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Report quality artifact upload result
+        if: always()
+        env:
+          UPLOAD_OUTCOME_1: ${{ steps.upload1.outcome }}
+          UPLOAD_OUTCOME_2: ${{ steps.upload2.outcome }}
+          UPLOAD_OUTCOME_3: ${{ steps.upload3.outcome }}
+        run: |
+          set -eu
+          mkdir -p quality-report
+          attempts=0
+          for outcome in "$UPLOAD_OUTCOME_1" "$UPLOAD_OUTCOME_2" "$UPLOAD_OUTCOME_3"; do
+            if [ "$outcome" = "success" ] || [ "$outcome" = "failure" ]; then
+              attempts=$((attempts + 1))
+            fi
+          done
+          if [ "$UPLOAD_OUTCOME_1" = "success" ] || [ "$UPLOAD_OUTCOME_2" = "success" ] || [ "$UPLOAD_OUTCOME_3" = "success" ]; then
+            echo "### Quality artifact upload: SUCCESS (attempt $attempts)" >> "$GITHUB_STEP_SUMMARY"
+            printf 'artifact_upload=success\nattempts=%s\n' "$attempts" > quality-report/upload-result.txt
+          else
+            echo "::error::Quality artifact upload failed after $attempts bounded attempts. Regression result is preserved separately."
+            echo "### Quality artifact upload: FAILED after $attempts bounded attempts" >> "$GITHUB_STEP_SUMMARY"
+            printf 'artifact_upload=failed\nattempts=%s\n' "$attempts" > quality-report/upload-result.txt
+          fi
