@@ -170,94 +170,67 @@ jobs:
           fi
           npx --yes repomix@1.19.0 --output quality-report/source-summary.md
 
-      - name: Upload quality reports (bounded retry)
+      - name: Upload quality reports (attempt 1)
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload1
+        with:
+          name: quality-report
+          path: quality-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Wait before upload retry 2
+        if: always() && steps.upload1.outcome == 'failure'
+        run: sleep 2
+
+      - name: Upload quality reports (attempt 2)
+        if: always() && steps.upload1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload2
+        with:
+          name: quality-report
+          path: quality-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Wait before upload retry 3
+        if: always() && steps.upload2.outcome == 'failure'
+        run: sleep 4
+
+      - name: Upload quality reports (attempt 3)
+        if: always() && steps.upload2.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload3
+        with:
+          name: quality-report
+          path: quality-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Report quality artifact upload result
         if: always()
         env:
-          QUALITY_REPORT_DIR: ${{ github.workspace }}/quality-report
-          ARTIFACT_UPLOADER_VERSION: '6.3.1'
+          UPLOAD_OUTCOME_1: ${{ steps.upload1.outcome }}
+          UPLOAD_OUTCOME_2: ${{ steps.upload2.outcome }}
+          UPLOAD_OUTCOME_3: ${{ steps.upload3.outcome }}
         run: |
-          set -u
-          mkdir -p "$QUALITY_REPORT_DIR"
-          UPLOADER_DIR="$RUNNER_TEMP/qc-artifact-uploader"
-          if ! npm install --prefix "$UPLOADER_DIR" "@actions/artifact@$ARTIFACT_UPLOADER_VERSION" --no-audit --no-fund --loglevel=error; then
-            echo "::error::Quality artifact upload failed: uploader install failed. Regression result is preserved separately."
-            exit 0
-          fi
-          cat > "$UPLOADER_DIR/upload.mjs" <<'JS'
-          import fs from 'fs'
-          import path from 'path'
-          import { DefaultArtifactClient } from '@actions/artifact'
-
-          const root = process.env.QUALITY_REPORT_DIR || path.join(process.cwd(), 'quality-report')
-          const name = 'quality-report'
-          const retentionDays = 14
-          const maxAttempts = 3
-          const baseDelayMs = 2000
-
-          function collect(dir) {
-            if (!fs.existsSync(dir)) return []
-            const out = []
-            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-              const full = path.join(dir, entry.name)
-              if (entry.isDirectory()) out.push(...collect(full))
-              else if (entry.isFile()) out.push(full)
-            }
-            return out
-          }
-
-          function writeResult(value) {
-            fs.mkdirSync(root, { recursive: true })
-            fs.writeFileSync(path.join(root, 'upload-result.json'), JSON.stringify(value, null, 2) + '\n')
-          }
-
-          function isQuotaError(message) {
-            return /artifact storage quota has been hit/i.test(message)
-          }
-
-          function isTransient(message) {
-            return /(timeout|timed out|network|socket|econn|etimedout|rate.?limit|service unavailable|internal server error|\b50[234]\b|temporarily|connection reset)/i.test(message)
-          }
-
-          async function main() {
-            const files = collect(root).filter(file => path.basename(file) !== 'upload-result.json')
-            if (files.length === 0) {
-              writeResult({ status: 'skipped', reason: 'quality-report directory contained no files' })
-              console.log('::warning::Quality artifact upload skipped: quality-report directory contained no files')
-              return
-            }
-
-            const client = new DefaultArtifactClient()
-            let lastError = ''
-            for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-              try {
-                const result = await client.uploadArtifact(name, files, root, { retentionDays })
-                writeResult({ status: 'uploaded', attempts: attempt, id: result.id, size: result.size, files: files.length })
-                console.log(`Uploaded quality-report artifact id=${result.id} size=${result.size} files=${files.length}`)
-                return
-              } catch (error) {
-                lastError = (error && error.message) || String(error)
-                console.log(`Upload attempt ${attempt}/${maxAttempts} failed: ${lastError}`)
-                if (isQuotaError(lastError)) {
-                  writeResult({ status: 'failed', attempts: attempt, reason: 'artifact-storage-quota', error: lastError })
-                  console.log('::error::Quality artifact upload failed: artifact storage quota hit (not retried). Regression result is preserved separately.')
-                  return
-                }
-                if (!isTransient(lastError) || attempt === maxAttempts) break
-                await new Promise(resolve => setTimeout(resolve, baseDelayMs * attempt))
-              }
-            }
-            writeResult({ status: 'failed', attempts: maxAttempts, reason: 'upload-failed', error: lastError })
-            console.log(`::error::Quality artifact upload failed after ${maxAttempts} bounded attempts: ${lastError}. Regression result is preserved separately.`)
-          }
-
-          main().catch(error => {
-            const message = (error && error.message) || String(error)
-            writeResult({ status: 'failed', attempts: 0, reason: 'unexpected-error', error: message })
-            console.log(`::error::Quality artifact upload failed unexpectedly: ${message}. Regression result is preserved separately.`)
-          })
-          JS
-          set -o pipefail
-          if ! node "$UPLOADER_DIR/upload.mjs" 2>&1 | tee "$UPLOADER_DIR/upload.log"; then
-            echo "::error::Quality artifact upload script failed. Regression result is preserved separately."
-            tail -n 20 "$UPLOADER_DIR/upload.log" >&2
+          set -eu
+          mkdir -p quality-report
+          attempts=0
+          for outcome in "$UPLOAD_OUTCOME_1" "$UPLOAD_OUTCOME_2" "$UPLOAD_OUTCOME_3"; do
+            if [ "$outcome" = "success" ] || [ "$outcome" = "failure" ]; then
+              attempts=$((attempts + 1))
+            fi
+          done
+          if [ "$UPLOAD_OUTCOME_1" = "success" ] || [ "$UPLOAD_OUTCOME_2" = "success" ] || [ "$UPLOAD_OUTCOME_3" = "success" ]; then
+            echo "### Quality artifact upload: SUCCESS (attempt $attempts)" >> "$GITHUB_STEP_SUMMARY"
+            printf 'artifact_upload=success\nattempts=%s\n' "$attempts" > quality-report/upload-result.txt
+          else
+            echo "::error::Quality artifact upload failed after $attempts bounded attempts. Regression result is preserved separately."
+            echo "### Quality artifact upload: FAILED after $attempts bounded attempts" >> "$GITHUB_STEP_SUMMARY"
+            printf 'artifact_upload=failed\nattempts=%s\n' "$attempts" > quality-report/upload-result.txt
           fi
