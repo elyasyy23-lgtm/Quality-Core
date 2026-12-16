@@ -1,4 +1,6 @@
 .gitnexus/
 quality-report/
+verify/
+art.bin
 node_modules/
 *.log
