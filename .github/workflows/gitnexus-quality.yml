@@ -183,10 +183,10 @@ jobs:
             echo "::error::Quality artifact upload failed: uploader install failed. Regression result is preserved separately."
             exit 0
           fi
-          cat > "$UPLOADER_DIR/upload.js" <<'JS'
-          const fs = require('fs')
-          const path = require('path')
-          const { DefaultArtifactClient } = require('@actions/artifact')
+          cat > "$UPLOADER_DIR/upload.mjs" <<'JS'
+          import fs from 'fs'
+          import path from 'path'
+          import { DefaultArtifactClient } from '@actions/artifact'
 
           const root = process.env.QUALITY_REPORT_DIR || path.join(process.cwd(), 'quality-report')
           const name = 'quality-report'
@@ -256,6 +256,8 @@ jobs:
             console.log(`::error::Quality artifact upload failed unexpectedly: ${message}. Regression result is preserved separately.`)
           })
           JS
-          if ! NODE_PATH="$UPLOADER_DIR/node_modules" node "$UPLOADER_DIR/upload.js"; then
+          set -o pipefail
+          if ! node "$UPLOADER_DIR/upload.mjs" 2>&1 | tee "$UPLOADER_DIR/upload.log"; then
             echo "::error::Quality artifact upload script failed. Regression result is preserved separately."
+            tail -n 20 "$UPLOADER_DIR/upload.log" >&2
           fi
