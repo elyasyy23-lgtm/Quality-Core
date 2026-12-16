@@ -46,7 +46,7 @@ on:
         description: Pinned Quality-Core commit containing the Persian QA module
         required: false
         type: string
-        default: '378f489dd05ac596a96109327565730a0658a309'
+        default: '220d858f82204e8044d2c9b80034712c4f915a5d'
 
 permissions:
   contents: read
