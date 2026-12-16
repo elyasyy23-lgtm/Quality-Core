@@ -52,6 +52,11 @@ test('Arabic yeh and Arabic-Indic digits are non-fatal typography warnings', () 
   assert.deepEqual(checkText('لطفاً روی دکمه کلیک کنید. تاریخ ۱۴۰۳', 'fixtures/clean.txt'), []);
 });
 
+test('benign religious vocabulary and storage words are not treated as claims', () => {
+  const benign = 'حجم فایل ذخیره میشود. معرفی برنامه، اوقات نماز و تقویم رکعت در برنامه است. فروردین و اردیبهشت ماههااند.';
+  assert.deepEqual(checkText(benign, 'fixtures/benign.txt'), []);
+});
+
 test('recorded approval marks a contextual finding as approved', () => {
   const findings = checkText(ISLAMIC_OPTIONAL, 'fixtures/islamic.txt');
   const target = findings.find((f) => f.ruleId === 'religious-claim');
