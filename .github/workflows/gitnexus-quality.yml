@@ -84,6 +84,17 @@ jobs:
       - name: Build graph index without writing repository files
         run: gitnexus analyze --index-only --skip-agents-md --skip-skills
 
+      - name: Verify no tracked repository file changed
+        run: |
+          set -eu
+          CHANGES=$(git status --porcelain --untracked-files=no)
+          if [ -n "$CHANGES" ]; then
+            echo "::error::Indexing modified tracked repository files:"
+            echo "$CHANGES"
+            exit 1
+          fi
+          echo "Repository tree unchanged by indexing"
+
       - name: Capture index status
         run: |
           if gitnexus status --json > quality-report/status.json 2>quality-report/status.err; then
