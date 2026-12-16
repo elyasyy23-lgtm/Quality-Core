@@ -12,7 +12,7 @@ permissions:
 jobs:
   selftest:
     name: Call central workflow from a separate caller file
-    uses: elyasyy23-lgtm/Quality-Core/.github/workflows/gitnexus-quality.yml@fix/artifact-upload-handling
+    uses: elyasyy23-lgtm/Quality-Core/.github/workflows/gitnexus-quality.yml@main
     with:
       node-version: '24'
       content-retention: 'none'
