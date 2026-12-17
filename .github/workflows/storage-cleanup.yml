@@ -1,0 +1,273 @@
+name: Storage Cleanup (artifacts)
+
+on:
+  schedule:
+    # Weekly: Wednesday 03:17 UTC (after weekly inventory patterns; no other schedule exists)
+    - cron: '17 3 * * 3'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'DRY_RUN=true reports only; false performs deletion for eligible items only'
+        required: true
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+        default: 'true'
+      approved_ids:
+        description: 'Optional comma-separated artifact IDs explicitly approved for this run (must also pass strict rule)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: storage-cleanup-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Artifact cleanup (strict rule)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Schedule runs are DRY_RUN by default until explicitly enabled by changing this value.
+      SCHEDULE_DRY_RUN: 'true'
+      OWNER: elyasyy23-lgtm
+    steps:
+      - name: Resolve mode
+        id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_APPROVED_IDS: ${{ inputs.approved_ids }}
+        run: |
+          set -eu
+          if [ "$EVENT" = "schedule" ]; then
+            DRY_RUN="$SCHEDULE_DRY_RUN"
+            APPROVED_IDS=""
+          else
+            DRY_RUN="$INPUT_DRY_RUN"
+            APPROVED_IDS="$INPUT_APPROVED_IDS"
+          fi
+          case "$DRY_RUN" in
+            true|false) ;;
+            *) echo "::error::dry_run must be true or false"; exit 1 ;;
+          esac
+          printf 'dry_run=%s\n' "$DRY_RUN" >> "$GITHUB_OUTPUT"
+          printf 'approved_ids=%s\n' "$APPROVED_IDS" >> "$GITHUB_OUTPUT"
+          echo "### Storage cleanup mode" >> "$GITHUB_STEP_SUMMARY"
+          echo "- event: $EVENT" >> "$GITHUB_STEP_SUMMARY"
+          echo "- dry_run: $DRY_RUN" >> "$GITHUB_STEP_SUMMARY"
+          echo "- approved_ids provided: $([ -n "$APPROVED_IDS" ] && echo yes || echo no)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Inventory + classify + (optional) delete
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ steps.mode.outputs.dry_run }}
+          APPROVED_IDS: ${{ steps.mode.outputs.approved_ids }}
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import json, os, subprocess, sys, urllib.request
+
+          owner = os.environ['OWNER']
+          dry_run = os.environ['DRY_RUN'] == 'true'
+          approved_raw = os.environ.get('APPROVED_IDS','').strip()
+          approved_ids = set()
+          if approved_raw:
+              for part in approved_raw.replace('\n',',').split(','):
+                  part = part.strip()
+                  if part:
+                      if not part.isdigit():
+                          print(f'::error::Invalid approved id: {part}')
+                          sys.exit(1)
+                      approved_ids.add(int(part))
+
+          def gh_api(path, method='GET'):
+              url = f'https://api.github.com{path}'
+              req = urllib.request.Request(url, method=method)
+              req.add_header('Authorization', f"Bearer {os.environ['GH_TOKEN']}")
+              req.add_header('Accept', 'application/vnd.github+json')
+              req.add_header('X-GitHub-Api-Version', '2022-11-28')
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      body = r.read().decode('utf-8')
+                      return r.status, body
+              except urllib.error.HTTPError as e:
+                  body = e.read().decode('utf-8', 'ignore')
+                  return e.code, body
+
+          # List repos (owner)
+          repos = []
+          page = 1
+          while True:
+              status, body = gh_api(f'/users/{owner}/repos?per_page=100&page={page}&type=owner')
+              if status != 200:
+                  print(f'REPO_LIST_ERROR status={status} body={body[:300]}')
+                  sys.exit(1)
+              data = json.loads(body)
+              if not data:
+                  break
+              for r in data:
+                  repos.append(r['name'])
+              if len(data) < 100:
+                  break
+              page += 1
+
+          protected_name_patterns = ('keystore', 'secret', 'credential', 'token', 'signing')
+          report = []
+          deleted = []
+          skipped = []
+          errors = []
+
+          def is_strict_safe(repo, art):
+              name = art.get('name','')
+              size = art.get('size_in_bytes')
+              expired = art.get('expired')
+              aid = art.get('id')
+              # exact strict rule
+              if name != 'quality-report':
+                  return False, 'name_not_quality_report'
+              if not isinstance(aid, int):
+                  return False, 'missing_id'
+              if not isinstance(size, int) or size < 0:
+                  return False, 'missing_size'
+              lname = name.lower()
+              if lname.endswith('.apk') or lname.endswith('.aab'):
+                  return False, 'apk_or_aab'
+              if 'keystore' in lname or 'credential' in lname or 'secret' in lname:
+                  return False, 'credential_name'
+              if name == 'github-pages' or 'github-pages' in lname:
+                  return False, 'github_pages'
+              # must look like CI report artifact (has workflow_run)
+              wr = art.get('workflow_run') or {}
+              if not wr.get('id'):
+                  return False, 'missing_workflow_run'
+              # never delete release assets (not applicable: this is actions artifact API), but be explicit
+              # protected/rollback-critical unknowns
+              return True, 'strict_quality_report'
+
+          for repo in repos:
+              page = 1
+              while True:
+                  status, body = gh_api(f'/repos/{owner}/{repo}/actions/artifacts?per_page=100&page={page}')
+                  if status != 200:
+                      errors.append({'repo':repo,'scope':'list_artifacts','status':status,'body':body[:200]})
+                      break
+                  data = json.loads(body)
+                  arts = data.get('artifacts', [])
+                  for art in arts:
+                      aid = art.get('id')
+                      name = art.get('name','')
+                      size = art.get('size_in_bytes')
+                      expired = art.get('expired')
+                      wr = art.get('workflow_run') or {}
+                      item = {
+                          'repo': repo, 'id': aid, 'name': name, 'size_in_bytes': size,
+                          'expired': expired, 'workflow_run_id': wr.get('id'),
+                          'head_branch': wr.get('head_branch'),
+                          'created_at': art.get('created_at'), 'expires_at': art.get('expires_at'),
+                      }
+                      safe, reason = is_strict_safe(repo, art)
+                      item['strict_rule'] = safe
+                      item['reason'] = reason
+
+                      # protected hard-stop categories
+                      lname = name.lower()
+                      if 'keystore' in lname or lname.endswith('.apk') or lname.endswith('.aab') or name == 'github-pages':
+                          item['category'] = 'PROTECTED_OR_MANUAL_REVIEW'
+                          skipped.append(item)
+                          report.append(item)
+                          continue
+
+                      if not safe:
+                          item['category'] = 'NEEDS_MANUAL_REVIEW_OR_UNKNOWN'
+                          skipped.append(item)
+                          report.append(item)
+                          continue
+
+                      # approved_ids, if provided, must be subset / match; but still must pass strict rule
+                      if approved_ids and aid not in approved_ids:
+                          # still eligible by rule in future runs; but in an approved-id run we only act on approved ids
+                          item['category'] = 'SAFE_BUT_NOT_IN_APPROVED_SET'
+                          skipped.append(item)
+                          report.append(item)
+                          continue
+
+                      item['category'] = 'SAFE_TO_DELETE'
+                      report.append(item)
+
+                      if dry_run:
+                          print(f'DRY_RUN DELETE_CANDIDATE repo={repo} id={aid} name={name} size={size} run={wr.get("id")} branch={wr.get("head_branch")}')
+                          continue
+
+                      # real delete with revalidation
+                      s2, b2 = gh_api(f'/repos/{owner}/{repo}/actions/artifacts/{aid}', method='GET')
+                      if s2 != 200:
+                          errors.append({'repo':repo,'id':aid,'scope':'revalidate','status':s2,'body':b2[:200]})
+                          print(f'SKIP_NOT_REVALIDATED repo={repo} id={aid} status={s2}')
+                          continue
+                      cur = json.loads(b2)
+                      if cur.get('id') != aid or cur.get('name') != 'quality-report' or cur.get('size_in_bytes') != size:
+                          errors.append({'repo':repo,'id':aid,'scope':'revalidate_mismatch','status':s2})
+                          print(f'SKIP_MISMATCH repo={repo} id={aid}')
+                          continue
+                      s3, b3 = gh_api(f'/repos/{owner}/{repo}/actions/artifacts/{aid}', method='DELETE')
+                      if s3 == 204:
+                          deleted.append({'repo':repo,'id':aid,'name':name,'size_in_bytes':size,'run_id':wr.get('id')})
+                          print(f'DELETED repo={repo} id={aid} name={name} size={size} run={wr.get("id")}')
+                      else:
+                          errors.append({'repo':repo,'id':aid,'scope':'delete','status':s3,'body':b3[:200]})
+                          print(f'DELETE_FAILED repo={repo} id={aid} status={s3}')
+
+                  if len(arts) < 100:
+                      break
+                  page += 1
+
+          summary = {
+              'dry_run': dry_run,
+              'repos_scanned': len(repos),
+              'approved_ids_count': len(approved_ids),
+              'safe_candidates': len([x for x in report if x['category']=='SAFE_TO_DELETE']),
+              'deleted': len(deleted),
+              'skipped': len(skipped),
+              'errors': len(errors),
+          }
+          print('SUMMARY ' + json.dumps(summary, ensure_ascii=False))
+          if errors:
+              print('ERRORS ' + json.dumps(errors, ensure_ascii=False)[:4000])
+          # write step summary
+          lines = []
+          lines.append('### Storage cleanup report')
+          lines.append(f"- dry_run: {dry_run}")
+          lines.append(f"- repos scanned: {len(repos)}")
+          lines.append(f"- safe candidates: {summary['safe_candidates']}")
+          lines.append(f"- deleted: {summary['deleted']}")
+          lines.append(f"- skipped: {summary['skipped']}")
+          lines.append(f"- errors: {summary['errors']}")
+          lines.append('')
+          lines.append('#### Safe candidates (strict quality-report rule)')
+          for x in report:
+              if x['category'] == 'SAFE_TO_DELETE':
+                  lines.append(f"- {x['repo']} id={x['id']} name={x['name']} size={x['size_in_bytes']} run={x.get('workflow_run_id')} branch={x.get('head_branch')}")
+          if deleted:
+              lines.append('')
+              lines.append('#### Deleted')
+              for x in deleted:
+                  lines.append(f"- {x['repo']} id={x['id']} name={x['name']} size={x['size_in_bytes']} run={x.get('run_id')}")
+          if errors:
+              lines.append('')
+              lines.append('#### Errors')
+              for e in errors[:50]:
+                  lines.append(f"- {json.dumps(e, ensure_ascii=False)}")
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as f:
+              f.write('\n'.join(lines) + '\n')
+
+          # Fail only on real delete errors in delete mode
+          if (not dry_run) and errors:
+              sys.exit(2)
+          PY
